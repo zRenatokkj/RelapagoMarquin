@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+<meta charset="UTF-8">
+<title>Jogo de Carro em Perspectiva</title>
+<style>
+  body { margin: 0; overflow: hidden; background: #222; }
+  canvas { display: block; margin: 0 auto; background: #333; }
+  #score { position: absolute; color: white; font-family: sans-serif; font-size: 24px; top: 10px; left: 10px; }
+</style>
+</head>
+<body>
+<div id="score">Pontuação: 0</div>
+<canvas id="game"></canvas>
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+canvas.width = 400;
+canvas.height = 600;
+
+let score = 0;
+
+// Carro principal
+const car = {relX: 0, y: 500, width: 40, height: 80, speed: 0.05}; 
+// relX = posição relativa dentro da pista (-1 = esquerda, 0 = meio, 1 = direita)
+
+// Obstáculos
+let obstacles = [];
+let spawnTimer = 0;
+let gameSpeed = 5; // Velocidade geral do jogo
+
+// Teclado
+const keys = {};
+document.addEventListener('keydown', e => keys[e.key] = true);
+document.addEventListener('keyup', e => keys[e.key] = false);
+
+// Carregar imagens
+const carImage = new Image();
+carImage.src = 'car.jpg';
+const obstacleImage = new Image();
+obstacleImage.src = 'Pombo.png';
+
+// --- calcular limites da pista em um dado Y ---
+function roadBoundsAtY(y) {
+    const roadWidthBottom = canvas.width * 0.9; 
+    const roadWidthTop = canvas.width * 0.2;    
+    const horizonY = 100;
+
+    let t = (y - horizonY) / (canvas.height - horizonY);
+    t = Math.max(0, Math.min(1, t));
+
+    let roadHalf = (roadWidthTop/2) + t * ((roadWidthBottom/2) - (roadWidthTop/2));
+    let centerX = canvas.width / 2;
+
+    return { left: centerX - roadHalf, right: centerX + roadHalf, width: roadHalf * 2 };
+}
+
+// --- SPAWN obstáculos dentro da pista ---
+function spawnObstacle() {
+    const spawnY = -20; // Espawna um pouco acima da linha do horizonte
+    const relX = (Math.random() * 1.8 - 0.9); // posição relativa
+  
+    // Calcule o tamanho do obstáculo baseado na distância
+    const initialScale = 0.2; // Tamanho no horizonte
+    const scaleIncrement = 0.8; // Quanto aumenta o tamanho ao chegar perto
+    obstacles.push({ relX: relX, y: spawnY, width: car.width * initialScale, height: car.height * initialScale, scale: initialScale });
+}
+
+// --- desenhar estrada em perspectiva ---
+function drawRoad() {
+    ctx.fillStyle = '#222';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    const roadWidthBottom = canvas.width * 0.9;  
+    const roadWidthTop = canvas.width * 0.2;     
+    const horizonY = 100;
+
+    ctx.fillStyle = '#444';
+    ctx.beginPath();
+    ctx.moveTo((canvas.width - roadWidthTop) / 2, horizonY);
+    ctx.lineTo((canvas.width + roadWidthTop) / 2, horizonY);
+    ctx.lineTo((canvas.width + roadWidthBottom) / 2, canvas.height);
+    ctx.lineTo((canvas.width - roadWidthBottom) / 2, canvas.height);
+    ctx.closePath();
+    ctx.fill();
+
+    // linhas centrais
+    ctx.strokeStyle = 'white';
+    ctx.lineWidth = 2;
+
+    const numLines = 20;
+    for (let i = 0; i < numLines; i++) {
+        let t1 = i / numLines;
+        let t2 = (i + 0.5) / numLines;
+
+        let y1 = horizonY + t1 * (canvas.height - horizonY);
+        let y2 = horizonY + t2 * (canvas.height - horizonY);
+
+        let xCenter1 = canvas.width / 2;
+        let xCenter2 = canvas.width / 2;
+
+        let roadHalf1 = roadWidthTop/2 + t1 * (roadWidthBottom/2 - roadWidthTop/2);
+        let roadHalf2 = roadWidthTop/2 + t2 * (roadWidthBottom/2 - roadWidthTop/2);
+
+        ctx.beginPath();
+        ctx.moveTo(xCenter1 - 2, y1);
+        ctx.lineTo(xCenter2 - 2, y2);
+        ctx.moveTo(xCenter1 + 2, y1);
+        ctx.lineTo(xCenter2 + 2, y2);
+        ctx.stroke();
+    }
+}
+
+// --- desenhar carro dentro da pista ---
+function drawCar() {
+    const bounds = roadBoundsAtY(car.y + car.height);
+    const laneX = canvas.width/2 + car.relX * (bounds.width/2 - car.width/2);
+
+    if(carImage.complete) {
+        ctx.drawImage(carImage, laneX, car.y, car.width, car.height);
+    } else {
+        ctx.fillStyle = 'red';
+        ctx.fillRect(laneX, car.y, car.width, car.height);
+    }
+
+    car.x = laneX; // salvar X real para colisão
+}
+
+// --- desenhar obstáculos acompanhando a pista ---
+function drawObstacles() {
+    obstacles.forEach(o => {
+        const bounds = roadBoundsAtY(o.y + o.height);
+        const laneX = canvas.width/2 + o.relX * (bounds.width/2 - o.width/2);
+
+        if(obstacleImage.complete) {
+            ctx.drawImage(obstacleImage, laneX, o.y, o.width, o.height);
+        } else {
+            ctx.fillStyle = 'yellow';
+            ctx.fillRect(laneX, o.y, o.width, o.height);
+        }
+
+        o.x = laneX; // salvar X real para colisão
+    });
+}
+
+function updateObstacles() {
+    for (let i = 0; i < obstacles.length; i++) {
+        const o = obstacles[i];
+
+        // Aumente o tamanho do obstáculo conforme ele se aproxima
+        let t = (o.y - 100) / (canvas.height - 100); // Normalize para 0-1 baseado na posição Y
+        t = Math.max(0, Math.min(1, t));  // Garante que 't' esteja entre 0 e 1
+        o.scale = 0.2 + t * 0.8; // Ajuste o tamanho de 0.2 no horizonte até 1 embaixo
+
+        o.width = car.width * o.scale;
+        o.height = car.height * o.scale;
+
+        o.y += gameSpeed; // Velocidade dos obstáculos
+
+        // Recalcula a posição X com o novo tamanho
+        const bounds = roadBoundsAtY(o.y + o.height);
+        o.x = canvas.width / 2 + o.relX * (bounds.width / 2 - o.width / 2);
+    }
+
+    obstacles = obstacles.filter(o => o.y < canvas.height);
+}
+
+
+// --- colisão ---
+function checkCollision() {
+    for (let o of obstacles) {
+        if (car.x < o.x + o.width &&
+            car.x + car.width > o.x &&
+            car.y < o.y + o.height &&
+            car.y + car.height > o.y) {
+            alert("Você bateu! Pontuação: " + score);
+            obstacles = [];
+            score = 0;
+            car.relX = 0;
+            gameSpeed = 5;
+        }
+    }
+}
+
+// --- pontuação ---
+function updateScore() {
+    score++;
+    document.getElementById('score').innerText = "Pontuação: " + score;
+}
+
+// --- loop ---
+function update() {
+    // movimentação do carro
+    if(keys['ArrowLeft']) car.relX -= car.speed;
+    if(keys['ArrowRight']) car.relX += car.speed;
+
+    // limitar dentro da pista
+    if(car.relX < -1) car.relX = -1;
+    if(car.relX > 1) car.relX = 1;
+
+    // spawn obstáculos
+    spawnTimer++;
+    if(spawnTimer > 60){
+        spawnObstacle();
+        spawnTimer = 0;
+    }
+
+    drawRoad();
+    drawCar();
+    updateObstacles();
+    drawObstacles();
+    checkCollision();
+    updateScore();
+
+    requestAnimationFrame(update);
+}
+
+// Inicia o loop do jogo
+update();
+</script>
+</body>
+</html>
